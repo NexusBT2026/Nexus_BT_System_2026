@@ -298,6 +298,7 @@ def discover_symbols() -> dict[str, object]:
     Returns symbols organized by exchange and availability:
     - Common symbols (available on multiple exchanges)
     - Exchange-specific symbols (unique to each exchange)
+    - Priority-assigned base symbols (Binance USD-M, Yahoo Finance, then other exchanges)
     - Cached results for performance (daily refresh)
     
     Returns:
@@ -305,6 +306,7 @@ def discover_symbols() -> dict[str, object]:
     """
     from src.data.symbol_discovery import (load_cache_base_symbols, load_cache_per_exchange_format,
                                            get_all_symbols_with_cache_per_exchange_format, get_all_symbols_with_cache_base_symbols,
+                                           get_unique_base_symbols_by_priority,
                                            get_all_phemex_contract_symbols, get_phemex_base_symbols, 
                                            get_hyperliquid_symbols,
                                            get_coinbase_spot_symbols, get_coinbase_base_symbols,
@@ -356,6 +358,10 @@ def discover_symbols() -> dict[str, object]:
         enabled_exchanges.append('yfinance')
     
     logger.info(f"Enabled exchanges for symbol discovery: {enabled_exchanges}")
+
+    # Load the prioritized base-symbol cache, refreshing old cache schemas.
+    source_symbol_sets = get_all_symbols_with_cache_base_symbols()
+    priority_symbols = get_unique_base_symbols_by_priority(source_symbol_sets)
 
     # Load both caches
     base_symbols_cache = load_cache_base_symbols()
@@ -466,7 +472,8 @@ def discover_symbols() -> dict[str, object]:
         'unmatched_gateio': gateio_unmatched,
         'unmatched_mexc': mexc_unmatched,
         'unmatched_okx': okx_unmatched,
-        'unmatched_yfinance': yfinance_unmatched
+        'unmatched_yfinance': yfinance_unmatched,
+        'priority_symbols': priority_symbols,
     }
 
 async def discover_symbols_async():
@@ -474,12 +481,14 @@ async def discover_symbols_async():
     
     Faster than synchronous version - uses concurrent API calls where possible.
     Returns symbols organized by exchange and availability with intelligent caching.
+    Also includes base symbols assigned once in Binance, Yahoo Finance, then other-exchange order.
     
     Returns:
         dict: Symbol data organized by exchange and type
     """
     from src.data.symbol_discovery import (load_cache_base_symbols, load_cache_per_exchange_format,
                                            get_all_symbols_with_cache_per_exchange_format, get_all_symbols_with_cache_base_symbols,
+                                           get_unique_base_symbols_by_priority,
                                            get_all_phemex_contract_symbols, get_phemex_base_symbols, 
                                            get_hyperliquid_symbols,
                                            get_coinbase_spot_symbols, get_coinbase_base_symbols,
@@ -534,6 +543,10 @@ async def discover_symbols_async():
         enabled_exchanges.append('yfinance')
     
     logger.info(f"Enabled exchanges for symbol discovery: {enabled_exchanges}")
+
+    # Load the prioritized base-symbol cache, refreshing old cache schemas.
+    source_symbol_sets = get_all_symbols_with_cache_base_symbols()
+    priority_symbols = get_unique_base_symbols_by_priority(source_symbol_sets)
 
     # Load both caches
     base_symbols_cache = load_cache_base_symbols()
@@ -684,7 +697,8 @@ async def discover_symbols_async():
         'unmatched_gateio': gateio_unmatched,
         'unmatched_mexc': mexc_unmatched,
         'unmatched_okx': okx_unmatched,
-        'unmatched_yfinance': yfinance_unmatched
+        'unmatched_yfinance': yfinance_unmatched,
+        'priority_symbols': priority_symbols,
     }
 
 def is_data_fresh(file_path: str, timeframe: str) -> tuple[bool, datetime | None]:
@@ -838,7 +852,7 @@ async def fetch_ohlcv_data_async(symbols, timeframes=None, data_dir=os.path.join
     phemex_ds = PhemexOHLCVDataSource()
     hyperliquid_ds = HyperliquidOHLCVDataSource()
     coinbase_ds = CoinbaseOHLCVDataSource()
-    binance_ds = BinanceOHLCVDataSource()
+    binance_ds = BinanceOHLCVDataSource(market_type='future')
     kucoin_ds = KucoinOHLCVDataSource()
     bybit_ds = BybitOHLCVDataSource()
     okx_ds = OKXOHLCVDataSource()
@@ -927,9 +941,9 @@ async def fetch_ohlcv_data_async(symbols, timeframes=None, data_dir=os.path.join
                 base_symbol = symbol
                 fetch_symbol = f"{symbol}-USDC"
             elif exchange_name == 'binance':
-                # For Binance spot, standard USDT pairs
+                # Binance USD-M perpetuals use unified CCXT symbols.
                 base_symbol = symbol
-                fetch_symbol = f"{symbol}USDT"
+                fetch_symbol = f"{symbol}/USDT:USDT"
             elif exchange_name == 'kucoin':
                 # For Kucoin perpetual swaps, standard USDT pairs
                 base_symbol = symbol
@@ -1071,64 +1085,70 @@ async def fetch_ohlcv_data_async(symbols, timeframes=None, data_dir=os.path.join
                 
         logger.info(f"{exchange_name.upper()} COMPLETE: {success_count} successfully fetched, {completed_count} total processed")
 
-    # Prepare exchange tasks for async processing
+    # Prepare exchange tasks for async processing in base-symbol priority order.
     exchange_tasks = []
-    
-    # 🚀 HYPERLIQUID FIRST - Primary data source (fetch ALL symbols)
-    if 'hyperliquid' in enabled_exchanges and symbols.get('hyperliquid'):
-        from src.data.symbol_discovery import get_hyperliquid_symbols as _get_hl_symbols
-        hl_symbols_df = _get_hl_symbols()
-        # Extract symbol list from DataFrame (it has a 'symbol' column)
-        if hasattr(hl_symbols_df, 'values') and not hl_symbols_df.empty:
-            supported_hl_symbols = set(hl_symbols_df.values.flatten())
-        else:
-            supported_hl_symbols = set()
-        # Fetch ALL Hyperliquid symbols (not just unmatched)
-        filtered_hl = [s for s in symbols['hyperliquid'] if s in supported_hl_symbols]
-        if filtered_hl:
-            exchange_tasks.append(('hyperliquid', filtered_hl, hyperliquid_timeframes, hyperliquid_ds))
-            logger.info(f"🚀 HYPERLIQUID (PRIMARY): {len(filtered_hl)} symbols queued for fetching")
-    
-    # Phemex - Supplementary data source (fetch unmatched symbols only)
-    if 'phemex' in enabled_exchanges and symbols.get('unmatched_phemex'):
-        exchange_tasks.append(('phemex', symbols['unmatched_phemex'], phemex_timeframes, phemex_ds))
-        logger.info(f"📊 Phemex (supplementary): {len(symbols['unmatched_phemex'])} unique symbols queued")
-    
-    # Other exchanges - Supplementary data (unmatched symbols only)
-    if 'coinbase' in enabled_exchanges and symbols.get('coinbase_unmatched'):
-        exchange_tasks.append(('coinbase', symbols['coinbase_unmatched'], coinbase_timeframes, coinbase_ds))
-    if 'binance' in enabled_exchanges and symbols.get('unmatched_binance'):
-        exchange_tasks.append(('binance', symbols['unmatched_binance'], binance_timeframes, binance_ds))
-    if 'kucoin' in enabled_exchanges and symbols.get('unmatched_kucoin'):
-        exchange_tasks.append(('kucoin', symbols['unmatched_kucoin'], kucoin_timeframes, kucoin_ds))
-    if 'bybit' in enabled_exchanges and symbols.get('unmatched_bybit'):
-        exchange_tasks.append(('bybit', symbols['unmatched_bybit'], bybit_timeframes, bybit_ds))
-    if 'okx' in enabled_exchanges and symbols.get('unmatched_okx'):
-        exchange_tasks.append(('okx', symbols['unmatched_okx'], okx_timeframes, okx_ds))
-    if 'bitget' in enabled_exchanges and symbols.get('unmatched_bitget'):
-        exchange_tasks.append(('bitget', symbols['unmatched_bitget'], bitget_timeframes, bitget_ds))
-    if 'gateio' in enabled_exchanges and symbols.get('unmatched_gateio'):
-        exchange_tasks.append(('gateio', symbols['unmatched_gateio'], gateio_timeframes, gateio_ds))
-    if 'mexc' in enabled_exchanges and symbols.get('unmatched_mexc'):
-        exchange_tasks.append(('mexc', symbols['unmatched_mexc'], mexc_timeframes, mexc_ds))
-    if 'yfinance' in enabled_exchanges and symbols.get('unmatched_yfinance'):
-        exchange_tasks.append(('yfinance', symbols['unmatched_yfinance'], yfinance_timeframes, yfinance_ds))
 
-    # Process all exchanges concurrently with asyncio
+    priority_sources = symbols.get('priority_symbols')
+    if isinstance(priority_sources, dict):
+        source_tasks = (
+            ('binance', binance_timeframes, binance_ds),
+            ('yfinance', yfinance_timeframes, yfinance_ds),
+            ('hyperliquid', hyperliquid_timeframes, hyperliquid_ds),
+            ('phemex', phemex_timeframes, phemex_ds),
+            ('coinbase', coinbase_timeframes, coinbase_ds),
+            ('kucoin', kucoin_timeframes, kucoin_ds),
+            ('bybit', bybit_timeframes, bybit_ds),
+            ('okx', okx_timeframes, okx_ds),
+            ('bitget', bitget_timeframes, bitget_ds),
+            ('gateio', gateio_timeframes, gateio_ds),
+            ('mexc', mexc_timeframes, mexc_ds),
+        )
+        for exchange_name, valid_timeframes, data_source in source_tasks:
+            symbol_list = priority_sources.get(exchange_name, [])
+            if exchange_name in enabled_exchanges and symbol_list:
+                exchange_tasks.append(
+                    (exchange_name, symbol_list, valid_timeframes, data_source)
+                )
+                logger.info(
+                    f"{exchange_name.upper()}: {len(symbol_list)} unique symbols "
+                    "queued by source priority"
+                )
+    else:
+        # Backward compatibility for callers that pass the previous discovery shape.
+        if 'hyperliquid' in enabled_exchanges and symbols.get('hyperliquid'):
+            exchange_tasks.append(
+                ('hyperliquid', symbols['hyperliquid'], hyperliquid_timeframes, hyperliquid_ds)
+            )
+        legacy_tasks = (
+            ('phemex', 'unmatched_phemex', phemex_timeframes, phemex_ds),
+            ('coinbase', 'coinbase_unmatched', coinbase_timeframes, coinbase_ds),
+            ('binance', 'unmatched_binance', binance_timeframes, binance_ds),
+            ('kucoin', 'unmatched_kucoin', kucoin_timeframes, kucoin_ds),
+            ('bybit', 'unmatched_bybit', bybit_timeframes, bybit_ds),
+            ('okx', 'unmatched_okx', okx_timeframes, okx_ds),
+            ('bitget', 'unmatched_bitget', bitget_timeframes, bitget_ds),
+            ('gateio', 'unmatched_gateio', gateio_timeframes, gateio_ds),
+            ('mexc', 'unmatched_mexc', mexc_timeframes, mexc_ds),
+            ('yfinance', 'unmatched_yfinance', yfinance_timeframes, yfinance_ds),
+        )
+        for exchange_name, key, valid_timeframes, data_source in legacy_tasks:
+            if exchange_name in enabled_exchanges and symbols.get(key):
+                exchange_tasks.append(
+                    (exchange_name, symbols[key], valid_timeframes, data_source)
+                )
+
+    # Keep source groups ordered; concurrency remains within each exchange group.
     if exchange_tasks:
-        exchange_coroutines = [
-            process_exchange_async(exchange_name, symbol_list, valid_timeframes, data_source)
-            for exchange_name, symbol_list, valid_timeframes, data_source in exchange_tasks
-        ]
-        
-        results = await asyncio.gather(*exchange_coroutines, return_exceptions=True)
-        
-        for i, result in enumerate(results):
-            exchange_name = exchange_tasks[i][0]
-            if isinstance(result, Exception):
-                logger.error(f"{exchange_name.upper()} exchange processing failed: {result}")
-            else:
+        for exchange_name, symbol_list, valid_timeframes, data_source in exchange_tasks:
+            try:
+                await process_exchange_async(
+                    exchange_name, symbol_list, valid_timeframes, data_source
+                )
                 logger.info(f"{exchange_name.upper()} exchange processing completed")
+            except Exception as error:
+                logger.error(
+                    f"{exchange_name.upper()} exchange processing failed: {error}"
+                )
 
     logger.info("🚀 ASYNC FAST FETCH COMPLETED!")
     logger.info(f"📊 Statistics: {total_fetched} fetched, {total_skipped} skipped (fresh), {total_errors} errors")

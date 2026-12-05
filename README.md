@@ -14,9 +14,10 @@ A comprehensive, modular backtesting framework inspired by Freqtrade, featuring 
 - **GPU-accelerated computations** where available
 
 ### Multi-Exchange Support (11 Exchanges Integrated)
-- **Hyperliquid** - Perpetual futures (~200 symbols) - PRIMARY DATA SOURCE
+- **Binance** - USD-M perpetual futures (USDT-settled swaps); first symbol/data source priority
+- **Yahoo Finance (yfinance)** - Stocks, ETFs, and other screener tickers; second priority, no API key required
+- **Hyperliquid** - Perpetual futures
 - **Phemex** - Perpetual futures with unique contract formats
-- **Binance** - Spot trading (USDT pairs)
 - **Coinbase** - Spot trading (USDC pairs)
 - **KuCoin** - Perpetual swap futures (USDT pairs)
 - **Bybit** - Perpetual swaps (USDT pairs)
@@ -24,13 +25,8 @@ A comprehensive, modular backtesting framework inspired by Freqtrade, featuring 
 - **Bitget** - Perpetual swaps (USDT pairs)
 - **Gate.io** - Perpetual swaps (USDT pairs)
 - **MEXC** - Perpetual swaps (USDT pairs)
-- **Yahoo Finance (yfinance)** - US stocks & ETFs (2,052 unique symbols, **completely free — no API key required**)
 
-**📊 Total Coverage: 3,200+ unique trading symbols**
-- Hyperliquid provides ~90% of crypto symbol coverage (comprehensive market)
-- Yahoo Finance adds 2,052 US stock/ETF symbols via free screener API
-- Smart symbol intersection filters out crypto/stock ticker overlaps (e.g. BTC, ETH, SOL)
-- Automatic staleness detection and refresh
+Symbol discovery assigns each base symbol once in priority order: **Binance USD-M → Yahoo Finance → other enabled exchanges**. All asset types share the same deduplicated base-symbol list. Market listings and total coverage change over time; Yahoo Finance symbols are retrieved through its free screener.
 
 ### Strategy Optimization
 - **6 production-ready strategies** (RSI Divergence, MACD+EMA+ATR, Base Strategy - each with/without hold variants)
@@ -54,7 +50,7 @@ A comprehensive, modular backtesting framework inspired by Freqtrade, featuring 
 
 ## 📋 Prerequisites
 
-- **Python 3.8+**
+- **Python 3.10+**
 - **Conda** (recommended) or **pip** package manager
 - **Git** (optional, for cloning)
 
@@ -85,9 +81,9 @@ python setup.py
 conda run -n nexus python setup.py
 ```
 
-### 3. Configure API Keys
+### 3. Configure Exchanges and API Keys
 
-Edit `config.json` with your exchange API credentials:
+Copy `config.json.example` to `config.json`, then add credentials where needed and enable the exchanges you want. The checked-in example enables only Hyperliquid by default:
 
 ```json
 {
@@ -115,23 +111,23 @@ Edit `config.json` with your exchange API credentials:
   "mexc_api_key": "YOUR_MEXC_API_KEY",
   "mexc_api_secret": "YOUR_MEXC_API_SECRET",
   "use_hyperliquid": true,
-  "use_phemex": true,
+  "use_phemex": false,
   "use_coinbase": false,
-  "use_binance": true,
-  "use_kucoin": true,
-  "use_bybit": true,
-  "use_okx": true,
-  "use_bitget": true,
-  "use_gateio": true,
-  "use_mexc": true,
+  "use_binance": false,
+  "use_kucoin": false,
+  "use_bybit": false,
+  "use_okx": false,
+  "use_bitget": false,
+  "use_gateio": false,
+  "use_mexc": false,
   "use_yfinance": false,
   "numexpr_max_threads": null
 }
 ```
 
-**Security Note:** The config file contains placeholder values. Replace with your actual API keys for live data fetching. The `config.json` file is already in `.gitignore` to prevent accidental commits.
+**Security Note:** The example contains placeholder credentials. `config.json` is ignored by Git; do not commit real credentials. Public Binance market-data endpoints and Yahoo Finance symbol discovery do not require API keys.
 
-### 3. Run Your First Backtest
+### 4. Run Your First Backtest
 
 ```bash
 # Using conda (recommended for Windows emoji support)
@@ -211,23 +207,7 @@ class MyStrategy(BaseStrategy):
 
 **That's it!** The system automatically discovers, categorizes, and optimizes your strategy.
 
-```python
-
 See [MANUAL.md](MANUAL.md) for detailed instructions.
-│   │   └── symbol_intersection.py
-│   ├── exchange/
-│   │   ├── logging_utils.py
-│   │   └── retry.py
-│   ├── optimizers/
-│   │   └── optimizer.py
-│   └── utils/
-│       ├── analyze_results.py
-│       ├── bot_integration.py
-│       ├── check_status.py
-│       ├── generate_configs.py
-│       └── live_tracker.py
-└── __pycache__/                 # Python bytecode (auto-generated)
-```
 
 ## 🎯 Usage Guide
 
@@ -377,15 +357,15 @@ Enable/disable exchanges in `config.json`:
 ```json
 {
   "use_hyperliquid": true,
-  "use_phemex": true,
-  "use_binance": true,
+  "use_phemex": false,
+  "use_binance": false,
   "use_coinbase": false,
-  "use_kucoin": true,
-  "use_bybit": true,
-  "use_okx": true,
-  "use_bitget": true,
-  "use_gateio": true,
-  "use_mexc": true,
+  "use_kucoin": false,
+  "use_bybit": false,
+  "use_okx": false,
+  "use_bitget": false,
+  "use_gateio": false,
+  "use_mexc": false,
   "use_yfinance": false
 }
 ```
@@ -506,35 +486,6 @@ pip install -r requirements.txt
 - The `base_strategy` is not optimizable - use a real strategy like `--strategy rsi_divergence`
 - Check that the strategy has proper `param_grid` defined
 - Ensure strategy file is in `src/strategy/` directory
-
-## 💼 Professional Services
-
-Need custom strategy development or comprehensive backtesting analysis?
-
-**[Hire me on Fiverr](https://www.fiverr.com/viwarshawski/develop-custom-python-cryptocurrency-trading-strategies-and-backtesting)** for professional quantitative analysis services.
-
-### Service Tiers Available
-
-**🥉 Basic Tier** - Single strategy analysis with comprehensive metrics
-- Complete backtest with position sizing optimization
-- Professional performance reports
-- Strategy code and configuration files
-
-**🥈 Standard Tier** - Multi-strategy comparison (up to 3 combinations)
-- Side-by-side performance analysis
-- Institutional-grade tear sheets with 50+ metrics
-- Master summary with ranked results
-
-**🥇 Premium Tier** - Unlimited strategy combinations
-- Complete portfolio analysis
-- Strategy quality assessment (Gold/Silver/Bronze grading)
-- Advanced risk analytics with Monte Carlo simulations
-- Trade timing analysis (optimal entry/exit hours)
-- Walk-forward validation (anti-overfitting proof)
-
-All tiers include professional HTML reports, interactive visualizations, and comprehensive documentation.
-
-*Contact via Fiverr for detailed pricing and custom requirements.*
 
 ---
 

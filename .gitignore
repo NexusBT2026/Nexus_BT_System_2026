@@ -32,6 +32,7 @@ client_delivery_template/generate_professional_charts.py
 
 # Private client order processing system (competitive advantage)
 nexus_private/
+src/service/
 
 # Test files building the project enhancements
 testing_new_features/
@@ -74,6 +75,8 @@ src/reporting/
 
 # Protect own strategy folder
 quant_strategies/
+src/strategy/quant_lib
+src/strategy/strat_lib
 
 # Professional tear sheet outputs (client deliverables)
 reports/

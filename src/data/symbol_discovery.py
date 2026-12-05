@@ -203,26 +203,75 @@ def get_all_symbols_with_cache_base_symbols() -> Any | dict[str, dict[Hashable, 
         dict: Base symbols per exchange, either from cache or freshly fetched and cached.
     """
     cache = load_cache_base_symbols()
-    if cache:
+    enabled_sources = sorted(enabled_exchanges)
+    if (
+        cache
+        and cache.get("symbols", {}).get("priority_schema_version") == 1
+        and cache.get("symbols", {}).get("enabled_sources") == enabled_sources
+    ):
         logger.info("Loaded symbols from cache.")
         return cache["symbols"]
     # Fetch fresh data
+    binance_usdm = get_binance_usdm_base_symbols()
     symbols = {
-        "phemex_base": get_phemex_base_symbols().to_dict(orient="list"),
+        "priority_schema_version": 1,
+        "enabled_sources": enabled_sources,
+        "binance_usdm": binance_usdm["symbol"].tolist(),
+        "binance": get_binance_base_symbols().to_dict(orient="list"),
+        "yfinance_base": get_yfinance_base_symbols(),
         "hyperliquid": get_hyperliquid_symbols().to_dict(orient="list"),
+        "phemex_base": get_phemex_base_symbols().to_dict(orient="list"),
         "coinbase": get_coinbase_base_symbols().to_dict(orient="list"),
-        "binance": get_binance_spot_symbols().to_dict(orient="list"),
         "kucoin": get_kucoin_base_symbols(),
         "bybit_base": get_bybit_base_symbols(),
         "okx_base": get_okx_base_symbols(),
         "bitget_base": get_bitget_base_symbols(),
         "gateio_base": get_gateio_base_symbols(),
         "mexc_base": get_mexc_base_symbols(),
-        "yfinance_base": get_yfinance_base_symbols(),
     }
     save_cache_base_symbols(symbols)
     logger.info("Fetched and cached new symbols.")
     return symbols
+
+
+def get_unique_base_symbols_by_priority(
+    source_symbols: dict[str, Any],
+) -> dict[str, list[str]]:
+    """Assign each normalized base symbol to its first configured source."""
+    source_keys = (
+        ("binance", "binance_usdm"),
+        ("yfinance", "yfinance_base"),
+        ("hyperliquid", "hyperliquid"),
+        ("phemex", "phemex_base"),
+        ("coinbase", "coinbase"),
+        ("kucoin", "kucoin"),
+        ("bybit", "bybit_base"),
+        ("okx", "okx_base"),
+        ("bitget", "bitget_base"),
+        ("gateio", "gateio_base"),
+        ("mexc", "mexc_base"),
+    )
+    seen: set[str] = set()
+    unique_by_source: dict[str, list[str]] = {}
+
+    for source, key in source_keys:
+        values = source_symbols.get(key, [])
+        if isinstance(values, dict):
+            values = values.get("symbol", [])
+
+        normalized = set()
+        for value in values:
+            base = str(value).strip().upper()
+            if source != "yfinance":
+                base = base.split("/", 1)[0].split("-", 1)[0]
+            if base:
+                normalized.add(base)
+
+        unique = sorted(normalized - seen)
+        unique_by_source[source] = unique
+        seen.update(normalized)
+
+    return unique_by_source
 
 # Hyperliquid: Official SDK specs = 100 capacity, 10 tokens/sec (NOT using CCXT)
 # Formula: 10,000 base + (1 per USDC traded), IP: 1,200 weight/min = 60 info req/min
@@ -867,6 +916,30 @@ def get_binance_base_symbols() -> pd.DataFrame:
     except Exception as e:
         logger.error(f"[BINANCE] Error extracting base symbols: {e}")
         return pd.DataFrame({'symbol': []})    
+
+
+def get_binance_usdm_base_symbols() -> pd.DataFrame:
+    """Return active Binance USD-M perpetual base symbols for archive discovery."""
+    if 'binance' not in enabled_exchanges:
+        logger.info("[BINANCE USD-M] Exchange disabled in config, skipping")
+        return pd.DataFrame({'symbol': []})
+
+    exchange = ccxt.binance({
+        'enableRateLimit': True,
+        'options': {'defaultType': 'future'},
+    })
+    markets = exchange.load_markets()
+    bases = {
+        str(market['base']).strip().upper()
+        for market in markets.values()
+        if market.get('base')
+        and market.get('swap') is True
+        and market.get('linear') is True
+        and market.get('active') is True
+        and market.get('settle') == 'USDT'
+    }
+    return pd.DataFrame({'symbol': sorted(bases)})
+
 
 # ============================================================================
 # KUCOIN SYMBOLS (All Markets)
