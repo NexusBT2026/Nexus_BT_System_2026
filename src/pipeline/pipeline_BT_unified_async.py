@@ -977,6 +977,15 @@ async def fetch_ohlcv_data_async(symbols, timeframes=None, data_dir=os.path.join
 
             for tf in [tf for tf in timeframes if tf in valid_timeframes]:
                 csv_path = os.path.join(data_dir, f'{base_symbol}_{tf}_candle_data.csv')
+                archive_marker_path = f'{csv_path}.binance_archive'
+                archive_first = False
+                if exchange_name == 'binance':
+                    archive_first = (
+                        force_refresh
+                        or not os.path.exists(archive_marker_path)
+                        or time.time() - os.path.getmtime(archive_marker_path)
+                        >= binance_ds.ARCHIVE_REFRESH_DAYS * 86400
+                    )
                 if not force_refresh:
                     is_fresh, last_timestamp = is_data_fresh(csv_path, tf)
                     if is_fresh:
@@ -987,7 +996,9 @@ async def fetch_ohlcv_data_async(symbols, timeframes=None, data_dir=os.path.join
                     'base_symbol': base_symbol,
                     'fetch_symbol': fetch_symbol,
                     'timeframe': tf,
-                    'csv_path': csv_path
+                    'csv_path': csv_path,
+                    'archive_marker_path': archive_marker_path,
+                    'archive_first': archive_first,
                 })
 
         if skipped_count > 0:
@@ -1047,13 +1058,48 @@ async def fetch_ohlcv_data_async(symbols, timeframes=None, data_dir=os.path.join
                     
                     # Call the synchronous fetch method - we'll need async versions later
                     # For now, run in executor to avoid blocking
-                    logger.debug(f"{exchange_name.upper()}: Calling fetch_historical_data with symbol='{task['fetch_symbol']}' timeframe='{task['timeframe']}'")
+                    fetch_method = (
+                        data_source.fetch_historical_data_archive_first
+                        if exchange_name == 'binance' and task['archive_first']
+                        else data_source.fetch_historical_data
+                    )
+                    logger.debug(
+                        f"{exchange_name.upper()}: Fetching symbol='{task['fetch_symbol']}' "
+                        f"timeframe='{task['timeframe']}'"
+                    )
                     loop = asyncio.get_event_loop()
-                    df = await loop.run_in_executor(None, data_source.fetch_historical_data, 
+                    df = await loop.run_in_executor(None, fetch_method,
                                                     task['fetch_symbol'], task['timeframe'])
                     if df is not None and not df.empty:
-                        # File I/O in executor to avoid blocking
-                        await loop.run_in_executor(None, lambda: df.to_csv(task['csv_path'], index=False))
+                        def save_result():
+                            archive_succeeded = (
+                                exchange_name == 'binance'
+                                and bool(df.attrs.get('binance_archive'))
+                            )
+                            output = df
+                            if (
+                                exchange_name == 'binance'
+                                and os.path.exists(task['csv_path'])
+                                and not archive_succeeded
+                            ):
+                                existing = pd.read_csv(task['csv_path'])
+                                output = data_source.merge_candles(existing, df)
+
+                            if exchange_name == 'binance':
+                                temporary_path = f"{task['csv_path']}.tmp"
+                                try:
+                                    output.to_csv(temporary_path, index=False)
+                                    os.replace(temporary_path, task['csv_path'])
+                                finally:
+                                    if os.path.exists(temporary_path):
+                                        os.remove(temporary_path)
+                            else:
+                                output.to_csv(task['csv_path'], index=False)
+                            if archive_succeeded:
+                                with open(task['archive_marker_path'], 'w', encoding='utf-8') as marker:
+                                    marker.write(datetime.now(UTC).isoformat())
+
+                        await loop.run_in_executor(None, save_result)
                         return True
                     return False
                 except Exception as e:

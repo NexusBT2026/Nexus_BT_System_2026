@@ -90,6 +90,7 @@ reports/
 *.swo
 
 # Temporary test output files
+tests
 error_log.txt
 output.txt
 
