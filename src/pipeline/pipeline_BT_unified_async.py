@@ -1085,7 +1085,7 @@ async def fetch_ohlcv_data_async(symbols, timeframes=None, data_dir=os.path.join
                                 existing = pd.read_csv(task['csv_path'])
                                 output = data_source.merge_candles(existing, df)
 
-                            if exchange_name == 'binance':
+                            if exchange_name in ('binance', 'yfinance'):
                                 temporary_path = f"{task['csv_path']}.tmp"
                                 try:
                                     output.to_csv(temporary_path, index=False)

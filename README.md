@@ -15,7 +15,7 @@ A comprehensive, modular backtesting framework inspired by Freqtrade, featuring 
 
 ### Multi-Exchange Support (11 Exchanges Integrated)
 - **Binance** - USD-M perpetual futures (USDT-settled swaps); public historical archive first, CCXT fallback; first symbol/data source priority
-- **Yahoo Finance (yfinance)** - Stocks, ETFs, and other screener tickers; second priority, no API key required
+- **Yahoo Finance (yfinance)** - Stocks, ETFs, and other screener tickers; second priority, no API key required; all supported intervals request the maximum history Yahoo allows (full available history for daily/weekly, capped windows for intraday)
 - **Hyperliquid** - Perpetual futures
 - **Phemex** - Perpetual futures with unique contract formats
 - **Coinbase** - Spot trading (USDC pairs)
