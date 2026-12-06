@@ -32,6 +32,9 @@ ARCHIVE_START = (2019, 9)
 ARCHIVE_REQUEST_PAUSE = 0.2
 ARCHIVE_HTTP_RETRIES = 3
 ARCHIVE_NETWORK_RETRIES = 6
+BINANCE_API_RETRIES = 3
+BINANCE_API_BACKOFF_BASE_SECONDS = 2
+BINANCE_API_BACKOFF_MAX_SECONDS = 60
 
 
 class BinanceOHLCVDataSource:
@@ -294,13 +297,32 @@ class BinanceOHLCVDataSource:
             
             logger.debug(f"Fetching Binance data for {symbol} ({timeframe}), limit={limit}")
             
-            # Fetch OHLCV data using CCXT
-            ohlcv = self.exchange.fetch_ohlcv(
-                symbol=symbol,
-                timeframe=timeframe,
-                limit=min(limit, 1500),  # Binance max is 1500
-                since=since
+            retryable_errors = (
+                ccxt.NetworkError,
+                ccxt.RateLimitExceeded,
+                ccxt.DDoSProtection,
             )
+            for attempt in range(BINANCE_API_RETRIES + 1):
+                try:
+                    ohlcv = self.exchange.fetch_ohlcv(
+                        symbol=symbol,
+                        timeframe=timeframe,
+                        limit=min(limit, 1500),  # Binance max is 1500
+                        since=since
+                    )
+                    break
+                except retryable_errors as error:
+                    if attempt == BINANCE_API_RETRIES:
+                        raise
+                    delay = min(
+                        BINANCE_API_BACKOFF_MAX_SECONDS,
+                        BINANCE_API_BACKOFF_BASE_SECONDS * 2 ** attempt,
+                    )
+                    logger.warning(
+                        f"Temporary Binance API failure for {symbol} ({timeframe}); "
+                        f"retry {attempt + 1}/{BINANCE_API_RETRIES} in {delay}s: {error}"
+                    )
+                    time.sleep(delay)
             
             if not ohlcv:
                 logger.warning(f"No OHLCV data returned for {symbol} ({timeframe})")
