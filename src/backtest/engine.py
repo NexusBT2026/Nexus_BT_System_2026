@@ -200,9 +200,17 @@ class BacktestEngine:
             }
             df = df.rename(columns=col_mapping)
 
-        # Ensure we have a DateTimeIndex
+        # Preserve candle times; never invent dates for backtesting.
         if not isinstance(df.index, pd.DatetimeIndex):
-            df.index = pd.date_range(start='2020-01-01', periods=len(df), freq='D')
+            if 'timestamp' not in df.columns:
+                raise ValueError("Backtesting requires a DatetimeIndex or a 'timestamp' column.")
+            timestamps = pd.to_datetime(df.pop('timestamp'), errors='raise')
+            if timestamps.isna().any():
+                raise ValueError("Backtesting timestamp column contains missing or invalid values.")
+            df.index = pd.DatetimeIndex(timestamps)
+        elif df.index.hasnans:
+            raise ValueError("Backtesting DatetimeIndex contains missing timestamps.")
+        df = df.sort_index()
 
         # Run backtest
         bt = Backtest(df, BacktestingPyStrategy, cash=self.config.get('initial_capital', 10000),
@@ -260,7 +268,7 @@ class BacktestEngine:
         logging.info(f"Running hyperopt for {self.symbol} with {self.strategy_cls.__name__} (max_evals={max_evals})")
         
         try:
-            from hyperopt import fmin, tpe, hp, Trials, STATUS_OK
+            from hyperopt import fmin, tpe, hp, Trials, STATUS_OK, space_eval
         except ImportError:
             logging.error("hyperopt library not found. Please install: pip install hyperopt")
             return self._fallback_random_search(param_grid, max_evals)
@@ -324,7 +332,8 @@ class BacktestEngine:
             # Convert best parameters to proper types (integers for range-based params)
             best_params = {}
             if best is not None:
-                for key, value in best.items():
+                decoded_best = space_eval(space, best)
+                for key, value in decoded_best.items():
                     if key in param_grid and isinstance(param_grid[key], range):
                         best_params[key] = int(round(value))
                     else:
@@ -374,7 +383,7 @@ class BacktestEngine:
 
     def _evaluate(self, result: Dict[str, Any]) -> float:
         # Generic scoring: use Sharpe ratio if available, else PnL
-        metrics = result.get('metrics', {})
+        metrics = result.get('metrics', result)
         return metrics.get('sharpe', metrics.get('pnl', 0.0))
 
     def _calculate_metrics(self, trades: pd.DataFrame) -> Dict[str, Any]:
